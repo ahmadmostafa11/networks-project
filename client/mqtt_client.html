@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CSEN 503 - Protocol 2 (MQTT Chat)</title>
+  <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 520px; margin: 16px auto; padding: 0 12px; background: #f8fafc; color: #0f172a; }
+    h2 { margin-bottom: 6px; }
+    .badge { display: inline-block; padding: 3px 8px; border-radius: 12px; font-size: 12px; font-weight: 600; background: #fee2e2; color: #991b1b; }
+    .badge.online { background: #dcfce7; color: #166534; }
+    .card { background: white; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px; margin-bottom: 12px; }
+    .row { display: flex; gap: 8px; margin-bottom: 8px; }
+    input, textarea, button { padding: 8px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 14px; }
+    input { flex: 1; }
+    textarea { width: 100%; box-sizing: border-box; resize: vertical; }
+    button { background: #2563eb; color: white; border: none; cursor: pointer; font-weight: 600; }
+    button:disabled { background: #94a3b8; cursor: not-allowed; }
+    #chatLog { height: 260px; overflow-y: auto; border: 1px solid #e2e8f0; border-radius: 6px; padding: 8px; background: #f1f5f9; white-space: pre-wrap; word-break: break-word; font-family: monospace; font-size: 13px; }
+    .msg { margin-bottom: 6px; padding: 6px 8px; background: white; border-radius: 6px; border-left: 3px solid #2563eb; }
+    .msg.private { border-left-color: #9333ea; }
+  </style>
+</head>
+<body>
+  <h2>Protocol 2: MQTT Chat <span id="status" class="badge">Disconnected</span></h2>
+  <div class="card">
+    <div class="row">
+      <input id="brokerIp" placeholder="Server IP (auto-detected)" />
+      <input id="username" placeholder="Your username (e.g. phone-1)" />
+    </div>
+    <button id="connectBtn" onclick="connectMqtt()" style="width:100%">Connect to MQTT Broker</button>
+  </div>
+  <div class="card">
+    <div class="row">
+      <input id="recipient" value="all" placeholder="Recipient (username or 'all')" />
+    </div>
+    <div id="chatLog"></div>
+    <div class="row" style="margin-top:8px; margin-bottom:0;">
+      <textarea id="msgInput" rows="2" placeholder="Type message (supports Arabic, \n, \t, quotes)..."></textarea>
+    </div>
+    <button id="sendBtn" onclick="sendMessage()" disabled style="width:100%; margin-top:8px;">Send Message (QoS 1)</button>
+  </div>
+  <script>
+    let client = null;
+    const seenIds = new Set();
+    document.getElementById("brokerIp").value = window.location.hostname || "127.0.0.1";
+
+    function appendLog(text, isPrivate = false) {
+      const log = document.getElementById("chatLog");
+      const div = document.createElement("div");
+      div.className = "msg" + (isPrivate ? " private" : "");
+      div.textContent = text;
+      log.appendChild(div);
+      log.scrollTop = log.scrollHeight;
+    }
+
+    function connectMqtt() {
+      const ip = document.getElementById("brokerIp").value.trim();
+      const user = document.getElementById("username").value.trim();
+      if (!ip || !user) return alert("Enter both Server IP and Username.");
+
+      if (client) {
+        client.end(true);
+        client = null;
+      }
+
+      const connectBtn = document.getElementById("connectBtn");
+      connectBtn.disabled = true;
+      connectBtn.textContent = "Connecting...";
+
+      client = mqtt.connect(`ws://${ip}:9001`, {
+        clientId: "csen503_" + user,
+        clean: false,
+        reconnectPeriod: 2000,
+        will: {
+          topic: `chat/presence/${user}`,
+          payload: JSON.stringify({ user, status: "offline", ts: Date.now() }),
+          qos: 1,
+          retain: true
+        }
+      });
+
+      client.on("connect", () => {
+        const badge = document.getElementById("status");
+        badge.textContent = `Connected (${user})`;
+        badge.classList.add("online");
+        connectBtn.textContent = "Connected";
+        document.getElementById("sendBtn").disabled = false;
+        client.subscribe("chat/all", { qos: 1 });
+        client.subscribe(`chat/private/${user}`, { qos: 1 });
+        client.publish(`chat/presence/${user}`, JSON.stringify({ user, status: "online", ts: Date.now() }), { qos: 1, retain: true });
+      });
+
+      client.on("offline", () => {
+        const badge = document.getElementById("status");
+        badge.textContent = "Reconnecting...";
+        badge.classList.remove("online");
+      });
+
+      client.on("message", (topic, payloadBuffer) => {
+        try {
+          const data = JSON.parse(payloadBuffer.toString("utf8"));
+          if (!data.id || seenIds.has(data.id)) return;
+          seenIds.add(data.id);
+          const isPrivate = topic.startsWith("chat/private/");
+          const tag = isPrivate ? `[PRIVATE from ${data.sender}]` : `[ALL from ${data.sender}]`;
+          appendLog(`${tag}: ${data.text}`, isPrivate);
+        } catch (err) {
+          console.error("Invalid JSON payload:", err);
+        }
+      });
+    }
+
+    function sendMessage() {
+      const user = document.getElementById("username").value.trim();
+      const recipient = document.getElementById("recipient").value.trim() || "all";
+      const input = document.getElementById("msgInput");
+      const text = input.value;
+      if (!client || !client.connected || !text) return;
+
+      const msgId = (crypto.randomUUID) ? crypto.randomUUID() : `${user}-${Date.now()}-${Math.random()}`;
+      const envelope = { type: "chat", id: msgId, sender: user, recipient: recipient, text: text, ts: Date.now() };
+      const topic = (recipient === "all") ? "chat/all" : `chat/private/${recipient}`;
+      client.publish(topic, JSON.stringify(envelope), { qos: 1 });
+
+      if (recipient !== "all" && recipient !== user) {
+        seenIds.add(msgId);
+        appendLog(`[PRIVATE to ${recipient}]: ${text}`, true);
+      }
+      input.value = "";
+    }
+  </script>
+</body>
+</html>
