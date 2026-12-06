@@ -65,17 +65,27 @@
     let activeThread = "__ALL__";
 
     // Persist deduplication IDs and message history across reloads
-    const seenIds = new Set(JSON.parse(localStorage.getItem("mqtt_seen_ids") || "[]"));
-    let messageHistory = JSON.parse(localStorage.getItem("mqtt_chat_history") || "[]");
+   let seenIds = new Set();
+ let messageHistory = [];
 
-    document.getElementById("brokerIp").value = window.location.hostname || "";
+ document.getElementById("brokerIp").value = window.location.hostname || "";
 
-    function saveState() {
-      const trimmedIds = Array.from(seenIds).slice(-500);
-      localStorage.setItem("mqtt_seen_ids", JSON.stringify(trimmedIds));
-      localStorage.setItem("mqtt_chat_history", JSON.stringify(messageHistory.slice(-200)));
-    }
+ function loadUserState(user) {
+   seenIds = new Set(JSON.parse(localStorage.getItem(`mqtt_seen_ids_${user}`) || "[]"));
+   messageHistory = JSON.parse(localStorage.getItem(`mqtt_chat_history_${user}`) || "[]");
+   document.querySelectorAll(".tab").forEach(b => {
+     if (b.dataset.thread !== "__ALL__" && b.dataset.thread !== "all") b.remove();
+   });
+   messageHistory.forEach(m => ensureThreadTab(m.thread));
+   renderMessages();
+ }
 
+ function saveState() {
+   if (!currentUser) return;
+   const trimmedIds = Array.from(seenIds).slice(-500);
+   localStorage.setItem(`mqtt_seen_ids_${currentUser}`, JSON.stringify(trimmedIds));
+   localStorage.setItem(`mqtt_chat_history_${currentUser}`, JSON.stringify(messageHistory.slice(-200)));
+ }
     function ensureThreadTab(threadKey) {
       if (!threadKey || threadKey === "__ALL__" || threadKey === "all") return;
       const tabs = document.getElementById("threadTabs");
@@ -131,9 +141,8 @@
       renderMessages();
     }
 
-    // Restore saved threads and messages on page load
-    messageHistory.forEach(m => ensureThreadTab(m.thread));
-    renderMessages();
+    
+   
 
     function setBadge(text, stateClass) {
       const badge = document.getElementById("status");
@@ -162,6 +171,7 @@
       }
 
       currentUser = user;
+   loadUserState(user);
       const connectBtn = document.getElementById("connectBtn");
       connectBtn.disabled = true;
       connectBtn.textContent = "Connecting...";
@@ -326,4 +336,3 @@
   </script>
 </body>
 </html>
-EOF
