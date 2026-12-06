@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Student 3 - Persistence & Reliability test client</title>
+  <style>
+    body { font-family: sans-serif; max-width: 520px; margin: 8px auto; padding: 0 8px; }
+    input, button { font-size: 16px; padding: 6px; margin: 2px 0; }
+    #log { border: 1px solid #888; height: 260px; overflow-y: auto; padding: 4px; white-space: pre-wrap; }
+    .pending { color: #999; } #status { font-weight: bold; }
+  </style>
+</head>
+<body>
+  <h3>Reliability test client</h3>
+  <div id="login">
+    <input id="user" placeholder="username" autocapitalize="none">
+    <input id="pass" type="password" placeholder="password"><br>
+    <button onclick="go(false)">Log in</button>
+    <button onclick="go(true)">Register</button>
+    <div id="err" style="color:red"></div>
+  </div>
+  <div id="status">Not connected</div>
+  <div id="chat" style="display:none">
+    <input id="to" placeholder="send to (username or all)" value="all" autocapitalize="none">
+    <input id="txt" placeholder="message">
+    <button onclick="sendMsg()">Send</button>
+    <button onclick="burst()">Send 1..10</button>
+    <div>Avg ack RTT: <span id="rtt">-</span> (samples: <span id="n">0</span>)</div>
+    <div id="log"></div>
+  </div>
+  <script src="reliability.js"></script>
+  <script>    let client, rows = {};
+    const $ = (id) => document.getElementById(id);
+    function show(m) {
+      let el = rows[m.id];
+      if (!el) { el = document.createElement('div'); rows[m.id] = el; $('log').appendChild(el); }
+      el.className = m.pending ? 'pending' : '';
+      el.textContent = (m.pending ? '[sending] ' : '') + m.sender + ' -> ' + m.recipient + ': ' + m.text;
+      $('log').scrollTop = $('log').scrollHeight;
+    }
+    function go(register) {
+      $('err').textContent = '';
+      client = new ChatClient({
+        url: `ws://${location.hostname}:8765`,
+        onMessage: (m) => { show(m); $('chat').style.display = 'block'; },
+        onStatus: (t) => { $('status').textContent = t; if (t.startsWith('Online')) $('chat').style.display = 'block'; },
+        onAuthError: (r) => { $('err').textContent = r; $('status').textContent = 'Not connected'; },
+        onAck: (id) => {
+          if (rows[id]) rows[id].className = '';
+          rows[id] && (rows[id].textContent = rows[id].textContent.replace('[sending] ', '[sent] '));
+          const a = client.avgRtt(); $('rtt').textContent = a === null ? '-' : a.toFixed(1) + ' ms'; $('n').textContent = client.rtts.length;
+        },
+        onError: (id, r) => { if (rows[id]) rows[id].textContent += '  (rejected: ' + r + ')'; },
+      });
+      client.start($('user').value.trim(), $('pass').value, register);
+    }
+    function sendMsg() { const t = $('txt').value; if (t) { client.send($('to').value.trim() || 'all', t); $('txt').value = ''; } }
+    function burst() { for (let i = 1; i <= 10; i++) client.send($('to').value.trim() || 'all', String(i)); }
+  </script>
+</body>
+</html>
