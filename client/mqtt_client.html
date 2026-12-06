@@ -1,78 +1,178 @@
+
 <!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>CSEN 503 - Protocol 2 (MQTT Chat)</title>
-  <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+  <script src="./vendor/mqtt.min.js"></script>
   <style>
-    body { font-family: system-ui, sans-serif; max-width: 520px; margin: 16px auto; padding: 0 12px; background: #f8fafc; color: #0f172a; }
-    h2 { margin-bottom: 6px; }
-    .badge { display: inline-block; padding: 3px 8px; border-radius: 12px; font-size: 12px; font-weight: 600; background: #fee2e2; color: #991b1b; }
+    body { font-family: system-ui, sans-serif; max-width: 560px; margin: 16px auto; padding: 0 12px; background: #f8fafc; color: #0f172a; }
+    h2 { margin-bottom: 6px; display: flex; align-items: center; justify-content: space-between; }
+    .badge { display: inline-block; padding: 3px 10px; border-radius: 12px; font-size: 12px; font-weight: 600; background: #fee2e2; color: #991b1b; }
     .badge.online { background: #dcfce7; color: #166534; }
+    .badge.warn { background: #fef3c7; color: #92400e; }
     .card { background: white; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px; margin-bottom: 12px; }
     .row { display: flex; gap: 8px; margin-bottom: 8px; }
-    input, textarea, button { padding: 8px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 14px; }
-    input { flex: 1; }
+    input, textarea, button, select { padding: 8px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 14px; }
+    input, select { flex: 1; }
     textarea { width: 100%; box-sizing: border-box; resize: vertical; }
     button { background: #2563eb; color: white; border: none; cursor: pointer; font-weight: 600; }
     button:disabled { background: #94a3b8; cursor: not-allowed; }
+    .hint { font-size: 12px; color: #64748b; margin-top: 4px; }
+    .error-banner { color: #b91c1c; font-size: 13px; margin-top: 6px; min-height: 18px; }
+    .tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+    .tab { padding: 4px 10px; border-radius: 14px; font-size: 12px; background: #e2e8f0; color: #1e293b; border: none; cursor: pointer; }
+    .tab.active { background: #2563eb; color: white; }
     #chatLog { height: 260px; overflow-y: auto; border: 1px solid #e2e8f0; border-radius: 6px; padding: 8px; background: #f1f5f9; white-space: pre-wrap; word-break: break-word; font-family: monospace; font-size: 13px; }
     .msg { margin-bottom: 6px; padding: 6px 8px; background: white; border-radius: 6px; border-left: 3px solid #2563eb; }
     .msg.private { border-left-color: #9333ea; }
+    .meta { font-size: 11px; color: #64748b; margin-bottom: 2px; }
   </style>
 </head>
 <body>
   <h2>Protocol 2: MQTT Chat <span id="status" class="badge">Disconnected</span></h2>
+
   <div class="card">
     <div class="row">
-      <input id="brokerIp" placeholder="Server IP (auto-detected)" />
-      <input id="username" placeholder="Your username (e.g. phone-1)" />
+      <input id="brokerIp" placeholder="Server IPv4 (e.g. 192.168.1.5)" />
+      <input id="username" placeholder="Username (A-Z, 0-9, _ or -)" />
     </div>
     <button id="connectBtn" onclick="connectMqtt()" style="width:100%">Connect to MQTT Broker</button>
+    <div class="hint">Use a unique username per device (using the same name twice disconnects the other session).</div>
   </div>
+
   <div class="card">
     <div class="row">
-      <input id="recipient" value="all" placeholder="Recipient (username or 'all')" />
+      <input id="recipient" value="" placeholder="Recipient username OR 'all' (required)" />
+    </div>
+    <div class="tabs" id="threadTabs">
+      <button class="tab active" data-thread="__ALL__" onclick="selectThread('__ALL__')">All Threads</button>
+      <button class="tab" data-thread="all" onclick="selectThread('all')">Broadcast (all)</button>
     </div>
     <div id="chatLog"></div>
     <div class="row" style="margin-top:8px; margin-bottom:0;">
       <textarea id="msgInput" rows="2" placeholder="Type message (supports Arabic, \n, \t, quotes)..."></textarea>
     </div>
-    <button id="sendBtn" onclick="sendMessage()" disabled style="width:100%; margin-top:8px;">Send Message (QoS 1)</button>
+    <div id="sendError" class="error-banner"></div>
+    <button id="sendBtn" onclick="sendMessage()" disabled style="width:100%; margin-top:4px;">Send Message (QoS 1)</button>
   </div>
-  <script>
-    let client = null;
-    const seenIds = new Set();
-    document.getElementById("brokerIp").value = window.location.hostname || "127.0.0.1";
 
-    function appendLog(text, isPrivate = false) {
+  <script>
+    const NAME_RE = /^[A-Za-z0-9_-]{1,32}$/;
+    let client = null;
+    let currentUser = "";
+    let activeThread = "__ALL__";
+
+    // Persist deduplication IDs and message history across reloads
+    const seenIds = new Set(JSON.parse(localStorage.getItem("mqtt_seen_ids") || "[]"));
+    let messageHistory = JSON.parse(localStorage.getItem("mqtt_chat_history") || "[]");
+
+    document.getElementById("brokerIp").value = window.location.hostname || "";
+
+    function saveState() {
+      const trimmedIds = Array.from(seenIds).slice(-500);
+      localStorage.setItem("mqtt_seen_ids", JSON.stringify(trimmedIds));
+      localStorage.setItem("mqtt_chat_history", JSON.stringify(messageHistory.slice(-200)));
+    }
+
+    function ensureThreadTab(threadKey) {
+      if (!threadKey || threadKey === "__ALL__" || threadKey === "all") return;
+      const tabs = document.getElementById("threadTabs");
+      if (!tabs.querySelector(`[data-thread="${threadKey}"]`)) {
+        const btn = document.createElement("button");
+        btn.className = "tab";
+        btn.dataset.thread = threadKey;
+        btn.textContent = `@${threadKey}`;
+        btn.onclick = () => selectThread(threadKey);
+        tabs.appendChild(btn);
+      }
+    }
+
+    function selectThread(threadKey) {
+      activeThread = threadKey;
+      document.querySelectorAll(".tab").forEach(b => {
+        b.classList.toggle("active", b.dataset.thread === threadKey);
+      });
+      if (threadKey !== "__ALL__") {
+        document.getElementById("recipient").value = threadKey;
+      }
+      renderMessages();
+    }
+
+    function renderMessages() {
       const log = document.getElementById("chatLog");
-      const div = document.createElement("div");
-      div.className = "msg" + (isPrivate ? " private" : "");
-      div.textContent = text;
-      log.appendChild(div);
+      log.innerHTML = "";
+      const filtered = messageHistory.filter(m => activeThread === "__ALL__" || m.thread === activeThread);
+      for (const m of filtered) {
+        const div = document.createElement("div");
+        div.className = "msg" + (m.isPrivate ? " private" : "");
+        div.dir = "auto";
+
+        const meta = document.createElement("div");
+        meta.className = "meta";
+        meta.textContent = m.header;
+
+        const body = document.createElement("div");
+        body.dir = "auto";
+        body.textContent = m.text;
+
+        div.appendChild(meta);
+        div.appendChild(body);
+        log.appendChild(div);
+      }
       log.scrollTop = log.scrollHeight;
+    }
+
+    function addMessageRecord(record) {
+      messageHistory.push(record);
+      ensureThreadTab(record.thread);
+      saveState();
+      renderMessages();
+    }
+
+    // Restore saved threads and messages on page load
+    messageHistory.forEach(m => ensureThreadTab(m.thread));
+    renderMessages();
+
+    function setBadge(text, stateClass) {
+      const badge = document.getElementById("status");
+      badge.textContent = text;
+      badge.className = "badge" + (stateClass ? " " + stateClass : "");
+    }
+
+    function resetConnectButton() {
+      const btn = document.getElementById("connectBtn");
+      btn.disabled = false;
+      btn.textContent = "Connect to MQTT Broker";
+      document.getElementById("sendBtn").disabled = true;
     }
 
     function connectMqtt() {
       const ip = document.getElementById("brokerIp").value.trim();
       const user = document.getElementById("username").value.trim();
-      if (!ip || !user) return alert("Enter both Server IP and Username.");
+      if (!ip) return alert("Enter the server IPv4 address.");
+      if (!NAME_RE.test(user) || user.toLowerCase() === "all") {
+        return alert("Invalid username. Use 1-32 letters, numbers, _ or -, and do not use 'all'.");
+      }
 
       if (client) {
         client.end(true);
         client = null;
       }
 
+      currentUser = user;
       const connectBtn = document.getElementById("connectBtn");
       connectBtn.disabled = true;
       connectBtn.textContent = "Connecting...";
+      setBadge("Connecting...", "warn");
 
       client = mqtt.connect(`ws://${ip}:9001`, {
         clientId: "csen503_" + user,
         clean: false,
+        keepalive: 5, // Detects airplane mode in ~7.5s (1.5 x keepalive)
         reconnectPeriod: 2000,
+        connectTimeout: 5000,
         will: {
           topic: `chat/presence/${user}`,
           payload: JSON.stringify({ user, status: "offline", ts: Date.now() }),
@@ -82,30 +182,88 @@
       });
 
       client.on("connect", () => {
-        const badge = document.getElementById("status");
-        badge.textContent = `Connected (${user})`;
-        badge.classList.add("online");
-        connectBtn.textContent = "Connected";
+        setBadge(`Connected (${user})`, "online");
+        connectBtn.disabled = false;
+        connectBtn.textContent = "Reconnect";
         document.getElementById("sendBtn").disabled = false;
+        document.getElementById("sendError").textContent = "";
+
         client.subscribe("chat/all", { qos: 1 });
         client.subscribe(`chat/private/${user}`, { qos: 1 });
-        client.publish(`chat/presence/${user}`, JSON.stringify({ user, status: "online", ts: Date.now() }), { qos: 1, retain: true });
+        client.subscribe(`chat/ack/${user}`, { qos: 0 });
+        client.subscribe("chat/presence/+", { qos: 1 });
+
+        client.publish(
+          `chat/presence/${user}`,
+          JSON.stringify({ user, status: "online", ts: Date.now() }),
+          { qos: 1, retain: true }
+        );
       });
 
       client.on("offline", () => {
-        const badge = document.getElementById("status");
-        badge.textContent = "Reconnecting...";
-        badge.classList.remove("online");
+        setBadge("Offline / Reconnecting...", "warn");
+        document.getElementById("sendBtn").disabled = true;
+      });
+
+      client.on("error", (err) => {
+        setBadge("Connection Failed", "");
+        document.getElementById("sendError").textContent = "Broker error: " + (err?.message || "Check IP and port 9001.");
+        resetConnectButton();
+      });
+
+      client.on("close", () => {
+        if (!client || !client.reconnecting) {
+          setBadge("Disconnected", "");
+          resetConnectButton();
+        }
       });
 
       client.on("message", (topic, payloadBuffer) => {
         try {
           const data = JSON.parse(payloadBuffer.toString("utf8"));
-          if (!data.id || seenIds.has(data.id)) return;
+
+          if (topic.startsWith("chat/presence/")) {
+            const peer = topic.split("/")[2];
+            if (peer && peer !== currentUser && NAME_RE.test(peer)) {
+              ensureThreadTab(peer);
+            }
+            return;
+          }
+
+          if (topic === `chat/ack/${currentUser}` && data.ts) {
+            const rtt = Math.max(0, Date.now() - Number(data.ts));
+            client.publish("chat/metrics/rtt", JSON.stringify({ rtt_ms: rtt, sender: currentUser }));
+            return;
+          }
+
+          if (!data.id) return;
+
+          // Measure sender-side RTT on self-echo of chat/all
+          if (topic === "chat/all" && data.sender === currentUser && !seenIds.has(data.id + "_rtt")) {
+            seenIds.add(data.id + "_rtt");
+            const rtt = Math.max(0, Date.now() - Number(data.ts));
+            client.publish("chat/metrics/rtt", JSON.stringify({ rtt_ms: rtt, sender: currentUser }));
+          }
+
+          if (seenIds.has(data.id)) return;
           seenIds.add(data.id);
+
           const isPrivate = topic.startsWith("chat/private/");
-          const tag = isPrivate ? `[PRIVATE from ${data.sender}]` : `[ALL from ${data.sender}]`;
-          appendLog(`${tag}: ${data.text}`, isPrivate);
+          if (isPrivate && data.sender && data.sender !== currentUser) {
+            // Send lightweight delivery ack back to sender for accurate private RTT
+            client.publish(`chat/ack/${data.sender}`, JSON.stringify({ id: data.id, ts: data.ts }), { qos: 0 });
+          }
+
+          const peerThread = isPrivate ? (data.sender === currentUser ? data.recipient : data.sender) : "all";
+          const header = isPrivate ? `[PRIVATE from ${data.sender}]` : `[ALL from ${data.sender}]`;
+
+          addMessageRecord({
+            id: data.id,
+            thread: peerThread,
+            header,
+            text: data.text,
+            isPrivate
+          });
         } catch (err) {
           console.error("Invalid JSON payload:", err);
         }
@@ -113,23 +271,59 @@
     }
 
     function sendMessage() {
-      const user = document.getElementById("username").value.trim();
-      const recipient = document.getElementById("recipient").value.trim() || "all";
+      const errBox = document.getElementById("sendError");
+      errBox.textContent = "";
+
+      if (!client || !client.connected) {
+        errBox.textContent = "Cannot send: client is offline. Wait for reconnect.";
+        return;
+      }
+
+      const recipient = document.getElementById("recipient").value.trim();
+      if (!recipient || (!NAME_RE.test(recipient) && recipient.toLowerCase() !== "all")) {
+        errBox.textContent = "Enter a valid recipient username (A-Z, 0-9, _ or -) or 'all'.";
+        return;
+      }
+
       const input = document.getElementById("msgInput");
       const text = input.value;
-      if (!client || !client.connected || !text) return;
+      if (!text) return;
 
-      const msgId = (crypto.randomUUID) ? crypto.randomUUID() : `${user}-${Date.now()}-${Math.random()}`;
-      const envelope = { type: "chat", id: msgId, sender: user, recipient: recipient, text: text, ts: Date.now() };
-      const topic = (recipient === "all") ? "chat/all" : `chat/private/${recipient}`;
-      client.publish(topic, JSON.stringify(envelope), { qos: 1 });
+      const normalizedRecipient = recipient.toLowerCase() === "all" ? "all" : recipient;
+      const msgId = (crypto.randomUUID) ? crypto.randomUUID() : `${currentUser}-${Date.now()}-${Math.random()}`;
+      const envelope = {
+        type: "chat",
+        id: msgId,
+        sender: currentUser,
+        recipient: normalizedRecipient,
+        text: text,
+        ts: Date.now()
+      };
 
-      if (recipient !== "all" && recipient !== user) {
-        seenIds.add(msgId);
-        appendLog(`[PRIVATE to ${recipient}]: ${text}`, true);
-      }
-      input.value = "";
+      const topic = (normalizedRecipient === "all") ? "chat/all" : `chat/private/${normalizedRecipient}`;
+      const sendBtn = document.getElementById("sendBtn");
+      sendBtn.disabled = true;
+
+      client.publish(topic, JSON.stringify(envelope), { qos: 1 }, (err) => {
+        sendBtn.disabled = false;
+        if (err) {
+          errBox.textContent = "Publish failed: " + err.message;
+          return;
+        }
+        if (normalizedRecipient !== "all" && normalizedRecipient !== currentUser) {
+          seenIds.add(msgId);
+          addMessageRecord({
+            id: msgId,
+            thread: normalizedRecipient,
+            header: `[PRIVATE to ${normalizedRecipient}]`,
+            text: text,
+            isPrivate: true
+          });
+        }
+        input.value = "";
+      });
     }
   </script>
 </body>
 </html>
+EOF
