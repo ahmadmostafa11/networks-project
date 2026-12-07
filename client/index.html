@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>CSEN 503 Secure Chat</title>
+<style>
+:root{--bg:#f1f5f9;--card:#fff;--fg:#0f172a;--mut:#64748b;--pri:#2563eb;--me:#2563eb;--them:#e2e8f0;--bd:#cbd5e1}
+@media (prefers-color-scheme:dark){:root{--bg:#0b1220;--card:#162033;--fg:#f1f5f9;--mut:#94a3b8;--them:#243049;--bd:#334155}}
+*{box-sizing:border-box}html,body{height:100%;margin:0}
+body{font:16px/1.35 system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--fg)}
+[hidden]{display:none!important}
+input,textarea,select,button{font:inherit;padding:10px;border:1px solid var(--bd);border-radius:10px;background:var(--card);color:var(--fg)}
+button{background:var(--pri);color:#fff;border:0;font-weight:600;cursor:pointer}button.sec{background:var(--them);color:var(--fg)}
+#login{max-width:420px;margin:0 auto;padding:max(20px,env(safe-area-inset-top)) 16px}
+.card{background:var(--card);border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:10px;box-shadow:0 1px 4px #0002}
+.seg{display:flex;gap:6px}.seg button{flex:1}.seg .on{background:var(--pri);color:#fff}.seg button:not(.on){background:var(--them);color:var(--fg)}
+.err{color:#dc2626;min-height:1.2em;font-size:14px}.hint{color:var(--mut);font-size:13px}
+#app{display:flex;flex-direction:column;height:100vh;height:100dvh;max-width:720px;margin:0 auto}
+header{display:flex;align-items:center;gap:8px;padding:max(8px,env(safe-area-inset-top)) 10px 8px;background:var(--card)}
+header b{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+header select{padding:6px;width:auto}header button{padding:6px 10px}
+#dot{width:10px;height:10px;border-radius:50%;background:#ef4444;flex:none}#dot.ok{background:#22c55e}#dot.wait{background:#f59e0b}
+#status{font-size:12px;color:var(--mut);padding:2px 12px;background:var(--card)}
+#threads{display:flex;gap:6px;overflow-x:auto;padding:8px 10px;background:var(--card);border-bottom:1px solid var(--bd)}
+.chip{flex:none;padding:6px 12px;border-radius:16px;background:var(--them);color:var(--fg);font-size:14px}
+.chip.on{background:var(--pri);color:#fff}.chip i{font-style:normal;background:#ef4444;color:#fff;border-radius:9px;padding:0 6px;margin-left:6px;font-size:12px}
+#log{flex:1;overflow-y:auto;padding:10px;display:flex;flex-direction:column;gap:6px;-webkit-overflow-scrolling:touch}
+.b{max-width:80%;padding:7px 11px;border-radius:14px;background:var(--them);align-self:flex-start;word-break:break-word;white-space:pre-wrap}
+.b.me{background:var(--me);color:#fff;align-self:flex-end}.b small{display:block;opacity:.7;font-size:11px;margin-top:2px}.b .n{font-weight:700;font-size:12px;opacity:.8}
+.b.bad{font-style:italic;opacity:.8}.empty{margin:auto;color:var(--mut)}
+#bar{display:flex;gap:8px;padding:8px 10px max(8px,env(safe-area-inset-bottom));background:var(--card)}
+#msg{flex:1;resize:none;max-height:110px}
+#sheet{position:fixed;inset:0;background:#0008;display:flex;align-items:flex-end;z-index:9}
+#sheet>div{background:var(--card);width:100%;max-width:720px;margin:0 auto;border-radius:16px 16px 0 0;padding:16px 16px max(16px,env(safe-area-inset-bottom));max-height:88vh;overflow-y:auto;display:flex;flex-direction:column;gap:10px}
+#bres{white-space:pre;overflow-x:auto;font:12px/1.4 ui-monospace,Menlo,monospace;background:var(--bg);padding:8px;border-radius:8px;margin:0}
+.row{display:flex;gap:8px;align-items:center}.row>*{flex:1}.row label{flex:none}
+#toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:#111c;color:#fff;padding:8px 14px;border-radius:18px;font-size:14px;z-index:20}
+</style>
+</head>
+<body>
+<div id="login">
+  <div class="card">
+    <h2 style="margin:0">Secure Chat</h2>
+    <div class="seg" id="protoSeg"><button data-p="ws" class="on">WebSocket (P1)</button><button data-p="mqtt">MQTT (P2)</button></div>
+    <input id="host" placeholder="Server IPv4" autocapitalize="none" autocorrect="off">
+    <input id="user" placeholder="Username (letters, digits, _ -)" autocapitalize="none" autocorrect="off">
+    <input id="pass" type="password" placeholder="Password (WebSocket mode)">
+    <input id="key" type="password" placeholder="Shared E2EE key (same on every phone)">
+    <button id="goBtn">Log in</button>
+    <button id="regBtn" class="sec">Register</button>
+    <div class="err" id="err"></div>
+    <div class="hint">Leave the E2EE key empty to use unencrypted mode only.</div>
+  </div>
+</div>
+
+<div id="app" hidden>
+  <header>
+    <span id="dot"></span><b id="me"></b>
+    <select id="protoSel"><option value="ws">WebSocket</option><option value="mqtt">MQTT</option></select>
+    <button id="lockBtn" class="sec" title="Encryption">🔓</button>
+    <button id="gear" class="sec">⚙</button>
+  </header>
+  <div id="status">Connecting...</div>
+  <nav id="threads"></nav>
+  <main id="log"></main>
+  <div id="bar"><textarea id="msg" rows="1" placeholder="Message" enterkeyhint="send"></textarea><button id="send">Send</button></div>
+</div>
+
+<div id="sheet" hidden><div>
+  <div class="row"><b>Settings &amp; benchmark</b><button id="closeSheet" class="sec" style="flex:none">Close</button></div>
+  <div class="row"><label><input type="checkbox" id="encChk"> Encrypt outgoing (AES-256)</label></div>
+  <input id="key2" type="password" placeholder="Shared E2EE key">
+  <button id="setKey" class="sec">Apply key</button>
+  <hr style="width:100%;border:0;border-top:1px solid var(--bd)">
+  <b>Latency benchmark: Encrypted vs Unencrypted</b>
+  <div class="row"><input id="bN" type="number" value="30" min="5"><input id="bSize" type="number" value="100" min="1"></div>
+  <div class="hint">Messages (N) and payload characters. Needs the key applied. Messages go to yourself, hidden in the chat.</div>
+  <button id="bRun">Run benchmark</button>
+  <pre id="bres" hidden></pre>
+  <button id="bCopy" class="sec" hidden>Copy as Markdown</button>
+</div></div>
+<div id="toast" hidden></div>
+
+<script src="vendor/mqtt.min.js"></script>
+<script src="reliability.js"></script>
+<script src="e2ee.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
