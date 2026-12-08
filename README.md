@@ -25,9 +25,9 @@ Example:
 }
 
 **Team Members:**
-* **Student 1:** Ahmad Mostafa — WebSocket Server & Custom JSON Protocol
-* **Student 2:** Lana kayed — MQTT Broker & Traffic/Latency Monitoring
-* **Student 3:** Noor farid — Persistence, Offline Queueing & Client Reliability
+* **Student 1:** Ahmad Mostafa(64-2966) — WebSocket Server & Custom JSON Protocol
+* **Student 2:** Lana kayed(64-2673) — MQTT Broker & Traffic/Latency Monitoring
+* **Student 3:** Noor farid (64-2242)— Persistence, Offline Queueing & Client Reliability
 * **Student 4:** Mostafa Ayman (ID: 64-3220) — End-to-End Encryption (E2EE), Mobile Web UI & Benchmarking
 
 A cross-device, mobile-friendly real-time chat application supporting dual transport protocols (**WebSocket** and **MQTT**), persistent message history with offline delivery, and client-side **AES-256 End-to-End Encryption (E2EE)**.
