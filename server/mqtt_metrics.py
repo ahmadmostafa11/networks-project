@@ -1,4 +1,9 @@
+"""CSEN 503 - Protocol 2 (MQTT) live metrics dashboard.
 
+Subscribes to the broker over WebSockets and serves a dashboard on :8080.
+Requires: paho-mqtt>=2.0
+Run order: broker -> this script -> phones (see notes on retained presence).
+"""
 import json
 import threading
 import time
