@@ -64,6 +64,35 @@ All payloads are UTF-8 JSON strings. JSON escaping preserves Arabic text, quotes
 ---
 
 ## 5. Difference from Protocol 1 (WebSocket + custom JSON)
-| Aspect | Protocol 1 (as documented in `protocol1_json.md`) | Protocol 2 (MQTT) |
+| Aspect | Protocol 1 (WebSocket + JSON, `ws://<host>:8765`) | Protocol 2 (MQTT, `ws://<host>:9001`) |
 | :--- | :--- | :--- |
-| Transport | WebSocket on `ws://<host>:8765`, straight to our own server | MQTT v3.1.1 inside WebSocket on
+| Transport | WebSocket straight to our own Python server | MQTT v3.1.1 inside WebSocket, to a Mosquitto broker |
+| Framing | One WebSocket message = one JSON object | One MQTT packet = topic + JSON payload |
+| Addressing | `recipient` field in the JSON; server code routes | Topic (`chat/all`, `chat/private/<user>`); broker routes, clients subscribe |
+| Identity | Login with password; server sets `sender` | No login; `sender` is self-declared |
+| Message types | `register`, `login`, `chat`, `delivered`, `ping` / `auth_ok`, `auth_error`, `history`, `chat`, `ack`, `nack`, `pong` | Only `chat` payloads (plus presence, ack and RTT payloads on their own topics) |
+| Reliability | Client resends every 3 s until `ack`; server stores by `id`, re-acks repeats, delivers once | QoS 1 plus `id`-based dedup in clients and dashboard |
+| Offline delivery | Stored in the database and sent as `history` at login | Persistent session (`clean: false`) queued by the broker |
+| Presence / failure detection | Server tracks open sockets; ping every 5 s (timeout 5 s) | Last Will, retained presence, 5 s keepalive |
+| Extra component | None | Mosquitto broker |
+
+**Main difference:** in Protocol 1 our own server code implements routing, login and reliability; in Protocol 2 the MQTT standard and broker provide routing and reliability, and the client only picks topics and QoS.
+
+---
+
+## 6. Known Limits
+* **No authentication:** `allow_anonymous true`, and no ACLs. Any client can subscribe to `chat/#` (the dashboard does), so private topics are private only by convention.
+* **Spoofable identity:** `sender` is self-declared, and anyone can publish to `chat/ack/*` or `chat/metrics/rtt`.
+* **Client-side validation only:** a modified client can bypass the username checks.
+* **No transport encryption:** `ws://`, not `wss://`, so traffic is readable on the LAN.
+* **Browser limits:** history and dedup IDs live in `localStorage` (last 200 messages and 500 IDs per username); background tabs and locked phones may pause keepalive and trigger a reconnect.
+* **RTT metric:** values above 5 s are discarded as queued-offline messages; one-way latency is approximated as RTT/2.
+
+---
+
+## 7. Performance Evaluation (fill with measured data)
+| Metric | Setup (msg size, clients, distance) | Samples | Result | Explanation |
+| :--- | :--- | :---: | :--- | :--- |
+| Latency (RTT, avg / p95) | _TODO_ | _10+_ | _TODO_ | _TODO_ |
+| _TODO_ | _TODO_ | _TODO_ | _TODO_ | _TODO_ |
+| _TODO_ | _TODO_ | _TODO_ | _TODO_ | _TODO_ |
